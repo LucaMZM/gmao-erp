@@ -960,11 +960,34 @@ try {
       },
     );
     await check("logout revokes cookie durably", async () => {
-      assert((await post("/api/auth/logout", tech, {})).ok);
-      assert.equal(
-        (await fetch(base + evidenceUrl, { headers: { cookie: tech } })).status,
-        401,
+      const tokenHash = createHash("sha256")
+        .update(tech.slice(tech.indexOf("=") + 1))
+        .digest("hex");
+      const session = db
+        .prepare(
+          "SELECT id, COALESCE(session_family_id, id) AS familyId FROM sessions WHERE token_hash=?",
+        )
+        .get(tokenHash);
+      assert(session, "Technician session must exist before logout");
+      const logout = await retryProxyTransport("technician logout", () =>
+        post("/api/auth/logout", tech, {}),
       );
+      assert.equal(logout.status, 200, await logout.text());
+      assert.match(logout.headers.get("set-cookie") ?? "", /Max-Age=0/i);
+      assert.equal(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM sessions WHERE (id=? OR session_family_id=?) AND revoked_at IS NULL",
+          )
+          .get(session.id, session.familyId).n,
+        0,
+        "Logout must revoke the entire session family in the database",
+      );
+      const replay = await retryProxyTransport(
+        "logged-out evidence replay",
+        () => fetch(base + evidenceUrl, { headers: { cookie: tech } }),
+      );
+      assert.equal(replay.status, 401, await replay.text());
     });
     await check(
       "compiled protected pages contain real content, not streamed render failures",
