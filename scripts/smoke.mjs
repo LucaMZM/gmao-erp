@@ -758,26 +758,23 @@ assert(
   "Repeat incident did not generate a distinct corrective.",
 );
 const repeatPath = `/api/work-orders/${encodeURIComponent(repeatOrder.number)}/actions`;
-for (const [label, payload] of [
-  [
-    "Schedule repeat corrective",
-    {
-      action: "SCHEDULE",
-      plannedStart: new Date(
-        Date.parse(plannedEnd) + 60 * 60_000,
-      ).toISOString(),
-      plannedEnd: new Date(
-        Date.parse(plannedEnd) + 180 * 60_000,
-      ).toISOString(),
-    },
-  ],
-  [
-    "Assign repeat corrective",
-    { action: "ASSIGN", technicianId: "user-tech-4" },
-  ],
-]) {
-  await expectOkData(await postJson(repeatPath, cookie, payload), label);
-}
+const repeatStartTime = Date.parse(plannedEnd) + 60 * 60_000;
+const repeatEndTime = repeatStartTime + 120 * 60_000;
+await expectOkData(
+  await postJson(repeatPath, cookie, {
+    action: "SCHEDULE",
+    plannedStart: new Date(repeatStartTime).toISOString(),
+    plannedEnd: new Date(repeatEndTime).toISOString(),
+  }),
+  "Schedule repeat corrective",
+);
+await expectOkData(
+  await postJson(repeatPath, cookie, {
+    action: "ASSIGN",
+    technicianId: "user-tech-4",
+  }),
+  "Assign repeat corrective",
+);
 const repeatStarted = await expectOkData(
   await postJson(repeatPath, cookie, {
     action: "START",
