@@ -20,8 +20,16 @@ jobs:
           node-version: 22.19.0
           cache: npm
       - run: npm ci
+      - name: Check formatting
+        id: format
+        run: npm run format:check
+      - name: Show exact formatter diff
+        if: failure() && steps.format.outcome == 'failure'
+        run: |
+          npm exec -- prettier --write scripts/smoke.mjs
+          git diff -- scripts/smoke.mjs
+          git restore -- scripts/smoke.mjs
       - run: npx playwright install --with-deps chromium
-      - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test

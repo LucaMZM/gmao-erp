@@ -1983,6 +1983,17 @@ describe("independent audit — persisted boundaries", () => {
 
   it("10x persisted asset/work volume does not truncate reliability totals", async () => {
     const scope = tenantScope(manager);
+    // Keep scale fixtures inside all tested rolling windows on any CI date.
+    const asOf = new Date().toISOString();
+    const repairStart = new Date(
+      Date.parse(asOf) - 2 * 86_400_000,
+    ).toISOString();
+    const repairEnd = new Date(
+      Date.parse(repairStart) + 60 * 60_000,
+    ).toISOString();
+    const reportFrom = new Date(Date.parse(asOf) - 90 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
     const measurements: Array<{
       scale: string;
       route: string;
@@ -1993,10 +2004,13 @@ describe("independent audit — persisted boundaries", () => {
       const surfaces: Record<string, () => Promise<unknown>> = {
         overview: () => getOverview(scope),
         planner: () => getPlannerData(scope, manager.userId),
-        reliability: () => getReliabilityCenter(scope),
+        reliability: () => getReliabilityCenter(scope, asOf),
         procurement: () => getProcurementCenter(scope),
         reporting: () =>
-          getReportingData(manager, { from: "2026-07-01", to: "2026-09-10" }),
+          getReportingData(manager, {
+            from: reportFrom,
+            to: asOf.slice(0, 10),
+          }),
         inventory: () => listInventory(scope, {}),
         myWork: () => getMyWork(scope, manager.userId),
       };
@@ -2050,11 +2064,11 @@ describe("independent audit — persisted boundaries", () => {
             functional_location_id: asset.functional_location_id,
             status: "CLOSED",
             type: "CORRECTIVE",
-            requested_at: "2026-09-01T08:00:00Z",
-            actual_start: "2026-09-01T08:00:00Z",
-            actual_end: "2026-09-01T09:00:00Z",
-            completed_at: "2026-09-01T09:00:00Z",
-            closed_at: "2026-09-01T09:05:00Z",
+            requested_at: repairStart,
+            actual_start: repairStart,
+            actual_end: repairEnd,
+            completed_at: repairEnd,
+            closed_at: repairEnd,
             maintenance_plan_id: null,
             maintenance_window_key: null,
           }),
@@ -2064,13 +2078,14 @@ describe("independent audit — persisted boundaries", () => {
     }
     await measure("10x");
     console.info("INDEPENDENT_PERFORMANCE", JSON.stringify(measurements));
-    const actual = await getReliabilityCenter(scope);
+    const actual = await getReliabilityCenter(scope, asOf);
     const expected = (await db
       .prepare(
-        "SELECT COUNT(*) AS n FROM work_orders wo INNER JOIN assets asset ON asset.id=wo.asset_id WHERE wo.site_id='site-levante' AND asset.status<>'RETIRED' AND wo.type='CORRECTIVE' AND wo.status IN ('COMPLETED','CLOSED') AND wo.requested_at>=?",
+        "SELECT COUNT(*) AS n FROM work_orders wo INNER JOIN assets asset ON asset.id=wo.asset_id WHERE wo.site_id='site-levante' AND asset.status<>'RETIRED' AND wo.type='CORRECTIVE' AND wo.status IN ('COMPLETED','CLOSED') AND wo.requested_at BETWEEN ? AND ?",
       )
-      .bind(actual.window.startsAt)
+      .bind(actual.window.startsAt, actual.window.endsAt)
       .first<{ n: number }>())!.n;
+    expect(expected).toBeGreaterThanOrEqual(18 * 36);
     expect(actual.summary.failureCount).toBe(expected);
     const [start, end] = [actual.window.startsAt, actual.window.endsAt];
     const oracle = (await db
@@ -2141,6 +2156,7 @@ describe("independent audit — persisted boundaries", () => {
         )
         .bind(filters.from + "T00:00:00.000Z", filters.to + "T23:59:59.999Z")
         .first<{ n: number }>())!.n;
+      expect(raw).toBeGreaterThanOrEqual(18 * 36);
       expect(report.summary.failureCount).toBe(raw);
       const repair = (await db
         .prepare(
@@ -2173,12 +2189,16 @@ describe("independent audit — persisted boundaries", () => {
       6,
     );
     const overview = await getOverview(scope);
+    const overviewStart = new Date(
+      Date.parse(overview.generatedAt) - 90 * 86_400_000,
+    ).toISOString();
     const overviewRepair = (await db
       .prepare(
         "SELECT AVG((julianday(actual_end)-julianday(actual_start))*1440) AS minutes FROM work_orders WHERE site_id='site-levante' AND type='CORRECTIVE' AND status IN ('COMPLETED','CLOSED') AND actual_start IS NOT NULL AND actual_end BETWEEN ? AND ?",
       )
-      .bind(start, overview.generatedAt)
+      .bind(overviewStart, overview.generatedAt)
       .first<{ minutes: number | null }>())!;
+    expect(overviewRepair.minutes).not.toBeNull();
     expect(overview.kpis.mttrMinutes, "Overview MTTR").toBe(
       Math.round(overviewRepair.minutes ?? 0),
     );

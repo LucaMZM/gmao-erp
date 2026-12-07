@@ -717,6 +717,91 @@ console.log(
   `✓ V1B flow ${preventivePlan.code} → ${generatedPreventive.number}`,
 );
 
+// A second completed corrective on the same asset creates a real, current
+// repeat-failure signal. Historical demo orders can age out of the 90-day
+// window; the dashboard must not invent an alert merely to satisfy the smoke.
+const repeatIncident = await expectOkData(
+  await postJsonIdempotent(
+    "/api/incidents",
+    cookie,
+    {
+      ...incidentPayload,
+      title: "Validación de recurrencia del acoplamiento LM-01",
+    },
+    `smoke-repeat-${crypto.randomUUID()}`,
+  ),
+  "Report repeat incident",
+);
+await expectOkData(
+  await postJson(`/api/incidents/${repeatIncident.id}/triage`, cookie, {
+    action: "START_TRIAGE",
+    note: "Revisión de la recurrencia.",
+  }),
+  "Start repeat triage",
+);
+await expectOkData(
+  await postJson(`/api/incidents/${repeatIncident.id}/triage`, cookie, {
+    action: "ACCEPT",
+    assetId: incidentPayload.assetId,
+    priority: "P3_HIGH",
+    classification: "CORRECTIVE",
+    note: "Recurrencia confirmada en el mismo activo.",
+  }),
+  "Accept repeat incident",
+);
+const repeatOrder = await expectOkData(
+  await postJson(`/api/incidents/${repeatIncident.id}/convert`, cookie, {}),
+  "Convert repeat incident",
+);
+assert(
+  repeatOrder.id && repeatOrder.id !== converted.id,
+  "Repeat incident did not generate a distinct corrective.",
+);
+const repeatPath = `/api/work-orders/${encodeURIComponent(repeatOrder.number)}/actions`;
+const repeatStartTime = Date.parse(plannedEnd) + 60 * 60_000;
+const repeatEndTime = repeatStartTime + 120 * 60_000;
+await expectOkData(
+  await postJson(repeatPath, cookie, {
+    action: "SCHEDULE",
+    plannedStart: new Date(repeatStartTime).toISOString(),
+    plannedEnd: new Date(repeatEndTime).toISOString(),
+  }),
+  "Schedule repeat corrective",
+);
+await expectOkData(
+  await postJson(repeatPath, cookie, {
+    action: "ASSIGN",
+    technicianId: "user-tech-4",
+  }),
+  "Assign repeat corrective",
+);
+const repeatStarted = await expectOkData(
+  await postJson(repeatPath, cookie, {
+    action: "START",
+    technicianId: "user-tech-4",
+  }),
+  "Start repeat corrective",
+);
+assert(
+  repeatStarted.laborSessionId,
+  "Repeat corrective omitted labor session.",
+);
+await expectOkData(
+  await postJson(repeatPath, cookie, {
+    action: "STOP_SESSION",
+    laborSessionId: repeatStarted.laborSessionId,
+  }),
+  "Stop repeat corrective session",
+);
+await expectOkData(
+  await postJson(repeatPath, cookie, completionData),
+  "Complete repeat corrective",
+);
+await expectOkData(
+  await postJson(repeatPath, cookie, { action: "CLOSE" }),
+  "Close repeat corrective",
+);
+
 const reliabilityPage = await fetch(`${baseUrl}/reliability`, {
   headers: { cookie },
 });
