@@ -782,7 +782,10 @@ const repeatStarted = await expectOkData(
   }),
   "Start repeat corrective",
 );
-assert(repeatStarted.laborSessionId, "Repeat corrective omitted labor session.");
+assert(
+  repeatStarted.laborSessionId,
+  "Repeat corrective omitted labor session.",
+);
 await expectOkData(
   await postJson(repeatPath, cookie, {
     action: "STOP_SESSION",
