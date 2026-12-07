@@ -1983,6 +1983,9 @@ describe("independent audit — persisted boundaries", () => {
 
   it("10x persisted asset/work volume does not truncate reliability totals", async () => {
     const scope = tenantScope(manager);
+    // The seeded corrective orders are dated September 2026. Keep the
+    // reporting window independent of the date on which CI executes.
+    const asOf = "2026-09-10T12:00:00.000Z";
     const measurements: Array<{
       scale: string;
       route: string;
@@ -1993,7 +1996,7 @@ describe("independent audit — persisted boundaries", () => {
       const surfaces: Record<string, () => Promise<unknown>> = {
         overview: () => getOverview(scope),
         planner: () => getPlannerData(scope, manager.userId),
-        reliability: () => getReliabilityCenter(scope),
+        reliability: () => getReliabilityCenter(scope, asOf),
         procurement: () => getProcurementCenter(scope),
         reporting: () =>
           getReportingData(manager, { from: "2026-07-01", to: "2026-09-10" }),
@@ -2064,13 +2067,14 @@ describe("independent audit — persisted boundaries", () => {
     }
     await measure("10x");
     console.info("INDEPENDENT_PERFORMANCE", JSON.stringify(measurements));
-    const actual = await getReliabilityCenter(scope);
+    const actual = await getReliabilityCenter(scope, asOf);
     const expected = (await db
       .prepare(
-        "SELECT COUNT(*) AS n FROM work_orders wo INNER JOIN assets asset ON asset.id=wo.asset_id WHERE wo.site_id='site-levante' AND asset.status<>'RETIRED' AND wo.type='CORRECTIVE' AND wo.status IN ('COMPLETED','CLOSED') AND wo.requested_at>=?",
+        "SELECT COUNT(*) AS n FROM work_orders wo INNER JOIN assets asset ON asset.id=wo.asset_id WHERE wo.site_id='site-levante' AND asset.status<>'RETIRED' AND wo.type='CORRECTIVE' AND wo.status IN ('COMPLETED','CLOSED') AND wo.requested_at BETWEEN ? AND ?",
       )
-      .bind(actual.window.startsAt)
+      .bind(actual.window.startsAt, actual.window.endsAt)
       .first<{ n: number }>())!.n;
+    expect(expected).toBeGreaterThanOrEqual(18 * 36);
     expect(actual.summary.failureCount).toBe(expected);
     const [start, end] = [actual.window.startsAt, actual.window.endsAt];
     const oracle = (await db
